@@ -15,7 +15,6 @@ export default class Logger {
         this.sml = sml;
         this.userInterface = null;
         this.eventManager = null;
-        this.html = null;
 
         this.logLevel = 2;  // default
         this.depth = 1;
@@ -31,14 +30,20 @@ export default class Logger {
     }
 
     /**
-     * Initialize logger with dependencies
-     * This is called from Operator._init() after all dependencies are available
+     * Set dependencies that will be used by the logger
+     * This is called from Operator.initialize() before bibi.heart.js calls log.initialize()
      */
-    initialize(bibi, userInterface, eventManager, uriSettings, html) {
-        if(bibi) this.bibi = bibi;
+    setDependencies(userInterface, eventManager) {
         this.userInterface = userInterface;
         this.eventManager = eventManager;
-        this.html = html;
+    }
+
+    /**
+     * Initialize logger with Bibi and URI settings
+     * This is called from bibi.heart.js as O.log.initialize(Bibi, U)
+     */
+    initialize(bibi, uriSettings) {
+        if(bibi) this.bibi = bibi;
 
         // If in iframe, disable logging
         if(parent && parent != window) {
@@ -169,11 +174,12 @@ export default class Logger {
      * @param {Error|string} err - Error to handle
      */
     _error(err) {
-        // Clear busy states (requires html to be set)
-        if(this.html) {
-            this.html.classList.remove('busy');
-            this.html.classList.remove('loading');
-            this.html.classList.remove('waiting');
+        // Clear busy states from HTML element
+        const html = document.documentElement;
+        if(html) {
+            html.classList.remove('busy');
+            html.classList.remove('loading');
+            html.classList.remove('waiting');
         }
 
         // Display error notification

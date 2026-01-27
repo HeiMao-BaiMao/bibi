@@ -45,8 +45,8 @@ export default class Operator {
         this.E = E;
         this.X = X;
 
-        // Note: Logger will be initialized by bibi.heart.js via O.log.initialize()
-        // Note: this.HTML, this.Body, etc. are set by bibi.heart.js before initialize() is called
+        // Set Logger dependencies (bibi.heart.js will call O.log.initialize(Bibi, U) later)
+        this.logger.setDependencies(this.I, this.E);
 
         // Initialize PathResolver with book reference
         this.pathResolver.setBook(this.B);
