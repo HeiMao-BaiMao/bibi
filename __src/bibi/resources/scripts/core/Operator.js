@@ -3,6 +3,7 @@ import SessionManager from './SessionManager.js';
 import ContentTypeRegistry from './services/ContentTypeRegistry.js';
 import Logger from './services/Logger.js';
 import PathResolver from './services/PathResolver.js';
+import CSSManager from './services/CSSManager.js';
 
 export default class Operator {
     constructor() {
@@ -25,6 +26,11 @@ export default class Operator {
         this.pathResolver = new PathResolver(null);
         this.getPath = this.pathResolver.getPath;
         this.fullPath = this.pathResolver.fullPath;
+
+        // Initialize CSSManager service
+        this.cssManager = new CSSManager(sML);
+        this.editCSSRules = this.cssManager.editCSSRules;
+        this.editCSSRulesOfStyleSheet = this.cssManager.editCSSRulesOfStyleSheet;
     }
 
     initialize(Bibi, I, S, R, U, B, L, E, X) {
@@ -299,26 +305,9 @@ export default class Operator {
         
         
         O.openDocument = (Source) => O.file(Source).then(Source => (new DOMParser()).parseFromString(Source.Content, /\.(xml|opf|ncx)$/i.test(Source.Path) ? 'text/xml' : 'text/html'));
-        
-        
-        O.editCSSRules = function() {
-            let Doc, fun;
-                 if(typeof arguments[0] == 'function') Doc = arguments[1], fun = arguments[0];
-            else if(typeof arguments[1] == 'function') Doc = arguments[0], fun = arguments[1];
-            if(!Doc) Doc = document;
-            if(!Doc.styleSheets || typeof fun != 'function') return;
-            sML.forEach(Doc.styleSheets)(StyleSheet => O.editCSSRulesOfStyleSheet(StyleSheet, fun));
-        };
-        
-            O.editCSSRulesOfStyleSheet = (StyleSheet, fun) => {
-                try{ if(!StyleSheet.cssRules) return; } catch(_) { return; }
-                for(let l = StyleSheet.cssRules.length, i = 0; i < l; i++) {
-                    const CSSRule = StyleSheet.cssRules[i];
-                    /**/ if(CSSRule.cssRules)   O.editCSSRulesOfStyleSheet(CSSRule,            fun);
-                    else if(CSSRule.styleSheet) O.editCSSRulesOfStyleSheet(CSSRule.styleSheet, fun);
-                    else                                               fun(CSSRule                );
-                }
-            };
+
+        // Note: O.editCSSRules and O.editCSSRulesOfStyleSheet are now handled by CSSManager service
+        // (initialized in constructor)
         
         
         O.getWritingMode = (Ele) => {
