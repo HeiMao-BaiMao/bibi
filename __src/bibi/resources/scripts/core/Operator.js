@@ -5,6 +5,7 @@ import Logger from './services/Logger.js';
 import PathResolver from './services/PathResolver.js';
 import CSSManager from './services/CSSManager.js';
 import FileLoader from './services/FileLoader.js';
+import Preprocessor from './services/Preprocessor.js';
 
 export default class Operator {
     constructor() {
@@ -84,10 +85,22 @@ export default class Operator {
         };
         
         
-        // Initialize FileLoader service (RangeLoader will be set later by Loader)
+        // Initialize FileLoader and Preprocessor services (with circular dependency resolution)
         O.RangeLoader = null;
         const contentTypeRegistry = new ContentTypeRegistry();
         O.fileLoader = new FileLoader(B, Bibi, O, contentTypeRegistry);
+
+        // Initialize Preprocessor service
+        O.preprocessor = new Preprocessor(
+            () => O.fileLoader, // Lazy getter to avoid circular dependency
+            B,
+            O.pathResolver,
+            contentTypeRegistry,
+            sML
+        );
+
+        // Connect FileLoader and Preprocessor (circular dependency resolution)
+        O.fileLoader.setPreprocessorGetter(() => O.preprocessor);
 
         // Expose FileLoader methods for backward compatibility
         O.src = O.fileLoader.src;
@@ -95,6 +108,11 @@ export default class Operator {
         O.extract = O.fileLoader.extract;
         O.download = O.fileLoader.download;
         O.file = O.fileLoader.file;
+
+        // Expose Preprocessor methods for backward compatibility
+        O.preprocess = O.preprocessor.preprocess;
+        O.preprocess.getSetting = O.preprocessor.getSetting;
+        O.preprocess.Settings = O.preprocessor.settings;
 
         // Note: O.extract, O.download, O.file are now handled by FileLoader service
 
@@ -105,136 +123,9 @@ export default class Operator {
             XHR.setRequestHeader('Range', 'bytes=' + Bytes);
             XHR.send(null);
         });
-        
-        
-        O.preprocess = (Source) => {
-            Source = O.src(Source);
-            const Resources = [];
-            const Setting = O.preprocess.getSetting(Source.Path);
-            if(!Setting) {
-                return Promise.resolve(Source);
-            }
-            const Promises = [];
-            if(Setting.ReplaceRules) Source.Content = Setting.ReplaceRules.reduce((SourceContent, Rule) => SourceContent.replace(Rule[0], Rule[1]), Source.Content);
-            if(Setting.ResolveRules) { // RRR
-                const FileDir = Source.Path.replace(/\/?[^\/]+$/, '');
-                Setting.ResolveRules.forEach(ResolveRule => ResolveRule.Patterns.forEach(Pattern => {
-                    const ResRE = ResolveRule.getRE(Pattern.Attribute);
-                    const Reses = Source.Content.match(ResRE);
-                    if(!Reses) return;
-                    const ExtRE = new RegExp('\\.(' + Pattern.Extensions + ')$', 'i');
-                    Reses.forEach(Res => {
-                        const ResPathInSource = Res.replace(ResRE, ResolveRule.PathRef);
-                        const ResPaths = O.getPath(FileDir, (!/^(\.*\/+|#)/.test(ResPathInSource) ? './' : '') + ResPathInSource).split('#');
-                        if(!ExtRE.test(ResPaths[0])) return;
-                        const Resource = O.src({ Path: ResPaths[0] });
-                        Resources.push(Resource);
-                        Promises.push(O.file(Resource, { Preprocess: true, URI: true }).then(ChildSource => {
-                            ResPaths[0] = ChildSource.URI;
-                            Source.Content = Source.Content.replace(Res, Res.replace(ResPathInSource, ResPaths.join('#')));
-                        }));
-                    });
-                }));
-            }
-            return Promise.all(Promises).then(() => {
-                Source.Preprocessed = true;
-                Source.Resources = Resources;
-                return Source;
-            });
-        };
-        
-            O.preprocess.getSetting = (FilePath) => { const PpSs = O.preprocess.Settings;
-                for(const Ext in PpSs) if(new RegExp('\\.(' + Ext + ')$', 'i').test(FilePath)) return typeof PpSs[Ext].init == 'function' ? PpSs[Ext].init() : PpSs[Ext];
-                return null;
-            };
-        
-            O.preprocess.Settings = {
-                'css': {
-                    ReplaceRules: [
-                        [/\/\*[.\s\S]*?\*\/|[^\{\}]+\{\s*\}/gm, ''],
-                        [/[\r\n]+/g, '\n']
-                    ],
-                    ResolveRules: [{
-                        getRE: () => /@import\s+["'](?!(?:https?|data):)(.+?)['"]/g,
-                        PathRef: '$1',
-                        Patterns: [
-                            { Extensions: 'css' }
-                        ]
-                    }, {
-                        getRE: () => /@import\s+url\(["']?(?!(?:https?|data):)(.+?)['"]?\)/g,
-                        PathRef: '$1',
-                        Patterns: [
-                            { Extensions: 'css' }
-                        ]
-                    }, {
-                        getRE: () => /url\(["']?(?!(?:https?|data):)(.+?)['"]?\)/g,
-                        PathRef: '$1',
-                        Patterns: [
-                            { Extensions: 'gif|png|jpe?g|svg|ttf|otf|woff' }
-                        ]
-                    }],
-                    init: function() { const RRs = this.ReplaceRules;
-                        RRs.push([/(-(epub|webkit)-)?column-count\s*:\s*1\s*([;\}])/gm, 'column-count: auto$3']);
-                        RRs.push([/(-(epub|webkit)-)?text-underline-position\s*:/gm, 'text-underline-position:']);
-                        if(sML.UA.Chromium || sML.UA.WebKit) {
-                            return this;
-                        }
-                        RRs.push([/-(epub|webkit)-/gm, '']);
-                        if(sML.UA.Gecko) {
-                            RRs.push([/text-combine-horizontal\s*:\s*([^;\}]+)\s*([;\}])/gm, 'text-combine-upright: $1$2']);
-                            RRs.push([/text-combine\s*:\s*horizontal\s*([;\}])/gm, 'text-combine-upright: all$1']);
-                            return this;
-                        }
-                        if(sML.UA.EdgeHTML) {
-                            RRs.push([/text-combine-(upright|horizontal)\s*:\s*([^;\}\s]+)\s*([;\}])/gm, 'text-combine-horizontal: $2; text-combine-upright: $2$3']);
-                            RRs.push([/text-combine\s*:\s*horizontal\s*([;\}])/gm, 'text-combine-horizontal: all; text-combine-upright: all$1']);
-                        }
-                        if(sML.UA.Trident) {
-                            RRs.push([/writing-mode\s*:\s*vertical-rl\s*([;\}])/gm,   'writing-mode: tb-rl$1']);
-                            RRs.push([/writing-mode\s*:\s*vertical-lr\s*([;\}])/gm,   'writing-mode: tb-lr$1']);
-                            RRs.push([/writing-mode\s*:\s*horizontal-tb\s*([;\}])/gm, 'writing-mode: lr-tb$1']);
-                            RRs.push([/text-combine-(upright|horizontal)\s*:\s*([^;\}\s]+)\s*([;\}])/gm, '-ms-text-combine-horizontal: $2$3']);
-                            RRs.push([/text-combine\s*:\s*horizontal\s*([;\}])/gm, '-ms-text-combine-horizontal: all$1']);
-                        }
-                        if(/^(zho?|chi|kor?|ja|jpn)$/.test(B.Language)) {
-                            RRs.push([/text-align\s*:\s*justify\s*([;\}])/gm, 'text-align: justify; text-justify: inter-ideograph$1']);
-                        }
-                        //delete this.init;
-                        return this;
-                    }
-                },
-                'svg': {
-                    ReplaceRules: [
-                        [/<!--\s+[.\s\S]*?\s+-->/gm, '']
-                    ],
-                    ResolveRules: [{
-                        getRE: (Att) => new RegExp('<\\??[a-zA-Z:\\-]+[^>]*? (' + Att + ')\\s*=\\s*["\'](?!(?:https?|data):)(.+?)[\'"]', 'g'),
-                        PathRef: '$2',
-                        Patterns: [
-                            { Attribute: 'href',           Extensions: 'css' },
-                            { Attribute: 'src',            Extensions: 'svg' },
-                            { Attribute: 'src|xlink:href', Extensions: 'gif|png|jpe?g' }
-                        ]
-                    }]
-                },
-                'html?|xht(ml)?|xml': {
-                    ReplaceRules: [
-                        [/<!--\s+[.\s\S]*?\s+-->/gm, '']
-                    ],
-                    ResolveRules: [{
-                        getRE: (Att) => new RegExp('<\\??[a-zA-Z:\\-]+[^>]*? (' + Att + ')\\s*=\\s*["\'](?!(?:https?|data):)(.+?)[\'"]', 'g'),
-                        PathRef: '$2',
-                        Patterns: [
-                            { Attribute: 'href',           Extensions: 'css' },
-                            { Attribute: 'src',            Extensions: 'js|svg' },
-                            { Attribute: 'src|xlink:href', Extensions: 'gif|png|jpe?g|mp([34]|e?g)|m4[av]' },
-                            { Attribute: 'poster',         Extensions: 'gif|png|jpe?g' }
-                        ]
-                    }]
-                }
-            };
-        
-        
+
+        // Note: O.preprocess, O.preprocess.getSetting, O.preprocess.Settings are now handled by Preprocessor service
+
         O.openDocument = (Source) => O.file(Source).then(Source => (new DOMParser()).parseFromString(Source.Content, /\.(xml|opf|ncx)$/i.test(Source.Path) ? 'text/xml' : 'text/html'));
 
         // Note: O.editCSSRules and O.editCSSRulesOfStyleSheet are now handled by CSSManager service
