@@ -2,6 +2,7 @@ import sML from 'sml.js';
 import SessionManager from './SessionManager.js';
 import ContentTypeRegistry from './services/ContentTypeRegistry.js';
 import Logger from './services/Logger.js';
+import PathResolver from './services/PathResolver.js';
 
 export default class Operator {
     constructor() {
@@ -19,6 +20,11 @@ export default class Operator {
         this.stamp = this.logger.stamp;
         this.getTimeLabel = this.logger.getTimeLabel;
         this.TimeCard = this.logger.timeCard;
+
+        // Initialize PathResolver service (book will be set in initialize)
+        this.pathResolver = new PathResolver(null);
+        this.getPath = this.pathResolver.getPath;
+        this.fullPath = this.pathResolver.fullPath;
     }
 
     initialize(Bibi, I, S, R, U, B, L, E, X) {
@@ -35,6 +41,9 @@ export default class Operator {
         // Initialize Logger service with full dependencies
         // Note: this.HTML, this.Body, etc. are set by bibi.heart.js before initialize() is called
         this.logger.initialize(this.Bibi, this.I, this.E, this.U, this.HTML);
+
+        // Initialize PathResolver with book reference
+        this.pathResolver.setBook(this.B);
 
         this._init();
     }
@@ -346,23 +355,9 @@ export default class Operator {
         
         
         O.getViewportZooming = () => document.body.clientWidth / window.innerWidth;
-        
-        
-        O.getPath = function() {
-            let Origin = '', Path = arguments[0];
-            if(arguments.length == 2 && /^[\w\d]+:\/\//.test(arguments[1])) Path  =       arguments[1];
-            else for(let l = arguments.length, i = 1; i < l; i++)           Path += '/' + arguments[i];
-            Path.replace(/^([a-zA-Z]+:\/\/[^\/]+)?\/*(.*)$/, (M, P1, P2) => { Origin = P1, Path = P2; });
-            while(/([^:\/])\/{2,}/.test(Path)) Path = Path.replace(/([^:\/])\/{2,}/g, '$1/');
-            while(        /\/\.\//.test(Path)) Path = Path.replace(        /\/\.\//g,   '/');
-            while(/[^\/]+\/\.\.\//.test(Path)) Path = Path.replace(/[^\/]+\/\.\.\//g,    '');
-            /**/                               Path = Path.replace(      /^(\.\/)+/g,    '');
-            if(Origin) Path = Origin + '/' + Path;
-            return Path;
-        };
-        
-        
-        O.fullPath = (FilePath) => B.Path + B.PathDelimiter + FilePath;
+
+        // Note: O.getPath and O.fullPath are now handled by PathResolver service
+        // (initialized in constructor and set in initialize())
         
         
         O.getViewportByMetaContent = (Str) => {
