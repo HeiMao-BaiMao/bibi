@@ -4,6 +4,7 @@ import ContentTypeRegistry from './services/ContentTypeRegistry.js';
 import Logger from './services/Logger.js';
 import PathResolver from './services/PathResolver.js';
 import CSSManager from './services/CSSManager.js';
+import FileLoader from './services/FileLoader.js';
 
 export default class Operator {
     constructor() {
@@ -51,6 +52,8 @@ export default class Operator {
         // Initialize PathResolver with book reference
         this.pathResolver.setBook(this.B);
 
+        // FileLoader will be initialized in _init() after RangeLoader is set up
+
         this._init();
     }
     
@@ -81,98 +84,26 @@ export default class Operator {
         };
         
         
-        O.src = (Source) => {
-            if(!B.Package.Manifest[Source.Path]) B.Package.Manifest[Source.Path] = Source;
-            if(!Source['media-type']) Source['media-type'] = O.getContentType(Source.Path);
-            return B.Package.Manifest[Source.Path];
-        };
-        
-        
+        // Initialize FileLoader service (RangeLoader will be set later by Loader)
         O.RangeLoader = null;
-        
-        O.cancelExtraction = (Source) => {
-            if(Source.Resources) Source.Resources.forEach(Res => Res.Retlieved ? Promise.resolve() : O.RangeLoader.abort(Res.Path));
-            return Source.Retlieved ? Promise.resolve() : O.RangeLoader.abort(Source.Path);
-        };
-        
-        O.extract = (Source) => { 
-            Source = O.src(Source);
-            if(Source.Retlieving) return Source.Retlieving;
-            if(Source.Content) return Promise.resolve(Source);
-            if(Source.URI) return O.download(Source);
-            return Source.Retlieving = O.RangeLoader.getBuffer(Source.Path).then(ABuf => {
-                if(O.isBin(Source)) Source.DataType = 'Blob', Source.Content = new Blob([ABuf], { type: Source['media-type'] });
-                else                Source.DataType = 'Text', Source.Content = new TextDecoder('utf-8').decode(new Uint8Array(ABuf));
-                Source.Retlieved = true;
-                delete Source.Retlieving;
-                return Source;
-            }).catch(Err => {
-                delete Source.Retlieving;
-                return Promise.reject(
-                        /404/.test(Err) ? Bibi.ErrorMessages.NotFound :
-                    /aborted/.test(Err) ? Bibi.ErrorMessages.Canceled :
-                      /fetch/.test(Err) ? Bibi.ErrorMessages.CORSBlocked :
-                  /not found/.test(Err) ? Bibi.ErrorMessages.DataInvalid :
-                    /invalid/.test(Err) ? Bibi.ErrorMessages.DataInvalid :
-                Err);
-            });
-        };
-        
-        O.download = (Source/*, Opt = {}*/) => {
-            Source = O.src(Source);
-            if(Source.Retlieving) return Source.Retlieving;
-            if(Source.Content) return Promise.resolve(Source);
-            const IsBin = O.isBin(Source);
-            const XHR = new XMLHttpRequest(); //if(Opt.MimeType) XHR.overrideMimeType(Opt.MimeType);
-            const RemotePath = Source.URI ? Source.URI : (/^([a-z]+:\/\/|\/)/.test(Source.Path) ? '' : B.Path + '/') + Source.Path;
-            return Source.Retlieving = new Promise((resolve, reject) => {
-                XHR.open('GET', RemotePath, true);
-                XHR.responseType = IsBin ? 'blob' : 'text';
-                XHR.onloadend = () => XHR.status == 200 ? resolve() : reject();
-                XHR.onerror = () => reject();
-                XHR.send(null);
-            }).then(() => {
-                Source.DataType = IsBin ? 'Blob' : 'Text', Source.Content = XHR.response;
-                Source.Retlieved = true;
-                delete Source.Retlieving;
-                return Source;
-            }).catch(() => {
-                delete Source.Retlieving;
-                return Promise.reject(
-                    XHR.status == 404 ? Bibi.ErrorMessages.NotFound :
-                    XHR.status ==   0 ? Bibi.ErrorMessages.CORSBlocked :
-                XHR.status + ' ' + XHR.statusText);
-            });
-        };
-        
+        const contentTypeRegistry = new ContentTypeRegistry();
+        O.fileLoader = new FileLoader(B, Bibi, O, contentTypeRegistry);
+
+        // Expose FileLoader methods for backward compatibility
+        O.src = O.fileLoader.src;
+        O.cancelExtraction = O.fileLoader.cancelExtraction;
+        O.extract = O.fileLoader.extract;
+        O.download = O.fileLoader.download;
+        O.file = O.fileLoader.file;
+
+        // Note: O.extract, O.download, O.file are now handled by FileLoader service
+
         O.tryRangeRequest = (Path = Bibi.Script.src, Bytes = '0-0') => new Promise((resolve, reject) => {
             const XHR = new XMLHttpRequest();
             XHR.onloadend = () => XHR.status != 206 ? reject() : resolve();
             XHR.open('GET', Path, true);
             XHR.setRequestHeader('Range', 'bytes=' + Bytes);
             XHR.send(null);
-        });
-        
-        O.file = (Source, Opt = {}) => new Promise((resolve, reject) => {
-            Source = O.src(Source);
-            if(Opt.URI && Source.URI) return resolve(Source);
-            (() => {
-                if(Source.Content) return Promise.resolve(Source);
-                if(Source.URI || !B.ExtractionPolicy) return O.download(Source);
-                switch(B.ExtractionPolicy) {
-                    case 'on-the-fly': return O.extract(Source);
-                    case 'at-once':    return Promise.reject(`File Not Included: "${ Source.Path }"`);
-                }
-            })().then(Source => {
-                if(typeof Opt.initialize == 'function') Opt.initialize(Source);
-                return (Opt.Preprocess && !Source.Preprocessed) ? O.preprocess(Source) : Source;
-            }).then(Source => {
-                if(Opt.URI) {
-                    if(!Source.URI) Source.URI = O.createBlobURL(Source.DataType, Source.Content, Source['media-type']);
-                    Source.Content = '';
-                }
-                resolve(Source);
-             }).catch(reject);
         });
         
         
