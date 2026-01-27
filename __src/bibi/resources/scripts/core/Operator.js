@@ -17,6 +17,7 @@ export default class Operator {
         // Initialize Logger service (will be fully configured in _init)
         this.logger = new Logger(null, sML);  // bibi will be set later
         this.log = this.logger.log;
+        this.log.initialize = this.logger.initialize.bind(this.logger);  // Expose initialize on log function
         this.error = this.logger.error;
         this.stamp = this.logger.stamp;
         this.getTimeLabel = this.logger.getTimeLabel;
@@ -44,9 +45,8 @@ export default class Operator {
         this.E = E;
         this.X = X;
 
-        // Initialize Logger service with full dependencies
+        // Note: Logger will be initialized by bibi.heart.js via O.log.initialize()
         // Note: this.HTML, this.Body, etc. are set by bibi.heart.js before initialize() is called
-        this.logger.initialize(this.Bibi, this.I, this.E, this.U, this.HTML);
 
         // Initialize PathResolver with book reference
         this.pathResolver.setBook(this.B);
