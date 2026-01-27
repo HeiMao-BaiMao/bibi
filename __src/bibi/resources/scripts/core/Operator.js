@@ -1,11 +1,10 @@
 import sML from 'sml.js';
 import SessionManager from './SessionManager.js';
 import ContentTypeRegistry from './services/ContentTypeRegistry.js';
+import Logger from './services/Logger.js';
 
 export default class Operator {
     constructor() {
-        this.TimeCard = {};
-
         // Initialize ContentTypeRegistry service
         const contentTypeRegistry = new ContentTypeRegistry();
         this.ContentTypes = contentTypeRegistry.contentTypes;
@@ -13,81 +12,13 @@ export default class Operator {
         this.isBin = contentTypeRegistry.isBinary.bind(contentTypeRegistry);
         this.createBlobURL = contentTypeRegistry.createBlobURL.bind(contentTypeRegistry);
 
-        this.log = (Log, A2, A3) => { let Obj = '', Tag = '';
-                 if(A3)      Obj = A2, Tag = A3;
-            else if(/^<..>$/.test(A2)) Tag = A2;
-            else if(A2)      Obj = A2;
-            switch(Tag) {
-                case '<e/>': return console.error(Log);
-                case '</g>': this.log.Depth--;
-            }
-            if(
-                (Log || Obj)
-                    &&
-                (this.log.Depth <= this.log.Limit || Tag == '<b:>' || Tag == '</b>' || Tag == '<*/>')
-            ) {
-                const Time = (this.log.Depth <= 1) ? this.stamp(Log) : 0;
-                let Ls = [], Ss = [];
-                if(Log) switch(Tag) {
-                    case '<b:>': Ls.unshift(`📕`); Ls.push('%c' + Log), Ss.push(this.log.BStyle);                 Ls.push(`%c(v${ this.Bibi['version'] })` + (this.Bibi.Dev ? ':%cDEV' : '')), Ss.push(this.log.NStyle); if(this.Bibi.Dev) Ss.push(this.log.BStyle); break;
-                    case '</b>': Ls.unshift(`📖`); Ls.push('%c' + Log), Ss.push(this.log.BStyle); if(this.log.Limit) Ls.push(`%c(${ Math.floor(Time / 1000) + '.' + String(Time % 1000).padStart(3, 0) }sec)`), Ss.push(this.log.NStyle); break;
-                    case '<g:>': Ls.unshift(`┌`); Ls.push(Log); break;
-                    case '</g>': Ls.unshift(`└`); Ls.push(Log); break;
-                  //case '<o/>': Ls.unshift( `>`); Ls.push(Log); break;
-                    default    : Ls.unshift( `-`); Ls.push(Log);
-                }
-                for(let i = this.log.Depth; i > 1; i--) Ls.unshift('│');
-                Ls.unshift('%cBibi:'); Ss.unshift(this.log.NStyle);
-                switch(Tag) {
-                  //case '<o/>': this.log.log('groupCollapsed', Ls, Ss); console.log(Obj); console.groupEnd(); break;
-                    default    : this.log.log('log',            Ls, Ss,              Obj                    );
-                }
-            }
-            switch(Tag) {
-                case '<g:>': this.log.Depth++;
-            }
-        };
-        
-            this.log.initialize = (Bibi, U) => {
-                if(Bibi) this.Bibi = Bibi;
-                if(parent && parent != window) return this.log = () => true;
-                this.log.Limit = U.hasOwnProperty('log') && typeof (U['log'] *= 1) == 'number' ? U['log'] : 2;
-                this.log.Depth = 1;
-                this.log.NStyle = 'font: normal normal 10px/1 Menlo, Consolas, monospace;';
-                this.log.BStyle = 'font: normal bold   10px/1 Menlo, Consolas, monospace;';
-                this.log.distill = (sML.UA.Trident || sML.UA.EdgeHTML) ?
-                    (Logs, Styles) => [Logs.join(' ').replace(/%c/g, '')]               : // Ignore Styles
-                    (Logs, Styles) => [Logs.join(' ')                   ].concat(Styles);
-                this.log.log = (Method, Logs, Styles, Obj) => {
-                    const Args = this.log.distill(Logs, Styles);
-                    if(Obj) Args.push(Obj);
-                    console[Method].apply(console, Args);
-                };
-            };
-
-        this.error = (Err) => {
-            this.Busy = false;
-            this.HTML.classList.remove('busy');
-            this.HTML.classList.remove('loading');
-            this.HTML.classList.remove('waiting');
-            if(this.I && typeof this.I.note == 'function') this.I.note(Err, 99999999999, 'ErrorOccured');
-            this.log(Err, '<e/>');
-            if(this.E) this.E.dispatch('bibi:x_x', typeof Err == 'string' ? new Error(Err) : Err);
-        };
-        
-        this.getTimeLabel = (TimeFromOrigin = Date.now() - this.Bibi.TimeOrigin) => [
-            TimeFromOrigin / 1000 / 60 / 60,
-            TimeFromOrigin / 1000 / 60 % 60,
-            TimeFromOrigin / 1000 % 60
-        ].map(Val => String(Math.floor(Val)).padStart(2, 0)).join(':') + '.' + String(TimeFromOrigin % 1000).padStart(3, 0);
-        
-        this.stamp = (What, TimeCard = this.TimeCard) => {
-            const TimeFromOrigin = Date.now() - this.Bibi.TimeOrigin;
-            const TimeLabel = this.getTimeLabel(TimeFromOrigin);
-            if(!TimeCard[TimeLabel]) TimeCard[TimeLabel] = [];
-            TimeCard[TimeLabel].push(What);
-            return TimeFromOrigin;
-        };
+        // Initialize Logger service (will be fully configured in _init)
+        this.logger = new Logger(null, sML);  // bibi will be set later
+        this.log = this.logger.log;
+        this.error = this.logger.error;
+        this.stamp = this.logger.stamp;
+        this.getTimeLabel = this.logger.getTimeLabel;
+        this.TimeCard = this.logger.timeCard;
     }
 
     initialize(Bibi, I, S, R, U, B, L, E, X) {
@@ -100,7 +31,11 @@ export default class Operator {
         this.L = L;
         this.E = E;
         this.X = X;
-        
+
+        // Initialize Logger service with full dependencies
+        // Note: this.HTML, this.Body, etc. are set by bibi.heart.js before initialize() is called
+        this.logger.initialize(this.Bibi, this.I, this.E, this.U, this.HTML);
+
         this._init();
     }
     
