@@ -1,41 +1,17 @@
 import sML from 'sml.js';
 import SessionManager from './SessionManager.js';
+import ContentTypeRegistry from './services/ContentTypeRegistry.js';
 
 export default class Operator {
     constructor() {
         this.TimeCard = {};
-        
-        this.isBin = (Source) => /\.(aac|gif|jpe?g|m4[av]|mp[g34]|ogg|[ot]tf|pdf|png|web[mp]|woff2?)$/i.test(Source.Path);
-        
-        this.createBlobURL = (DT, CB, MT) => URL.createObjectURL(DT == 'Text' ? new Blob([CB], { type: MT }) : CB);
-        
-        this.ContentTypes = {
-            'pdf'     : 'application/pdf',
-            'xht(ml)?': 'application/xhtml+xml',
-            'xml'     : 'application/xml',
-            'aac'     :       'audio/aac',
-            'mp3'     :       'audio/mpeg',
-            'otf'     :        'font/opentype',
-            'ttf'     :        'font/truetype',
-            'woff'    :        'font/woff',
-            'woff2'   :        'font/woff2',
-            'gif'     :       'image/gif',
-            'jpe?g'   :       'image/jpeg',
-            'png'     :       'image/png',
-            'svg'     :       'image/svg+xml',
-            'webp'    :       'image/webp',
-            'css'     :        'text/css',
-            'js'      :        'text/javascript',
-            'html?'   :        'text/html',
-            'mp4'     :       'video/mp4',
-            'webm'    :       'video/webm',
-            'ya?ml'   : 'application/x-yaml'
-        };
-        
-        this.getContentType = (FileName) => {
-            for(const Ext in this.ContentTypes) if(new RegExp('\\.' + Ext + '$').test(FileName)) return this.ContentTypes[Ext];
-            return null;
-        };
+
+        // Initialize ContentTypeRegistry service
+        const contentTypeRegistry = new ContentTypeRegistry();
+        this.ContentTypes = contentTypeRegistry.contentTypes;
+        this.getContentType = contentTypeRegistry.getContentType.bind(contentTypeRegistry);
+        this.isBin = contentTypeRegistry.isBinary.bind(contentTypeRegistry);
+        this.createBlobURL = contentTypeRegistry.createBlobURL.bind(contentTypeRegistry);
 
         this.log = (Log, A2, A3) => { let Obj = '', Tag = '';
                  if(A3)      Obj = A2, Tag = A3;
