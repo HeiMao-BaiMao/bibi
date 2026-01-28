@@ -4,6 +4,9 @@ import ContentTypeRegistry from './services/ContentTypeRegistry.js';
 import Logger from './services/Logger.js';
 import PathResolver from './services/PathResolver.js';
 import CSSManager from './services/CSSManager.js';
+import FileLoader from './services/FileLoader.js';
+import Preprocessor from './services/Preprocessor.js';
+import GeometryCalculator from './services/GeometryCalculator.js';
 
 export default class Operator {
     constructor() {
@@ -51,6 +54,8 @@ export default class Operator {
         // Initialize PathResolver with book reference
         this.pathResolver.setBook(this.B);
 
+        // FileLoader will be initialized in _init() after RangeLoader is set up
+
         this._init();
     }
     
@@ -81,70 +86,52 @@ export default class Operator {
         };
         
         
-        O.src = (Source) => {
-            if(!B.Package.Manifest[Source.Path]) B.Package.Manifest[Source.Path] = Source;
-            if(!Source['media-type']) Source['media-type'] = O.getContentType(Source.Path);
-            return B.Package.Manifest[Source.Path];
-        };
-        
-        
+        // Initialize FileLoader and Preprocessor services (with circular dependency resolution)
         O.RangeLoader = null;
-        
-        O.cancelExtraction = (Source) => {
-            if(Source.Resources) Source.Resources.forEach(Res => Res.Retlieved ? Promise.resolve() : O.RangeLoader.abort(Res.Path));
-            return Source.Retlieved ? Promise.resolve() : O.RangeLoader.abort(Source.Path);
-        };
-        
-        O.extract = (Source) => { 
-            Source = O.src(Source);
-            if(Source.Retlieving) return Source.Retlieving;
-            if(Source.Content) return Promise.resolve(Source);
-            if(Source.URI) return O.download(Source);
-            return Source.Retlieving = O.RangeLoader.getBuffer(Source.Path).then(ABuf => {
-                if(O.isBin(Source)) Source.DataType = 'Blob', Source.Content = new Blob([ABuf], { type: Source['media-type'] });
-                else                Source.DataType = 'Text', Source.Content = new TextDecoder('utf-8').decode(new Uint8Array(ABuf));
-                Source.Retlieved = true;
-                delete Source.Retlieving;
-                return Source;
-            }).catch(Err => {
-                delete Source.Retlieving;
-                return Promise.reject(
-                        /404/.test(Err) ? Bibi.ErrorMessages.NotFound :
-                    /aborted/.test(Err) ? Bibi.ErrorMessages.Canceled :
-                      /fetch/.test(Err) ? Bibi.ErrorMessages.CORSBlocked :
-                  /not found/.test(Err) ? Bibi.ErrorMessages.DataInvalid :
-                    /invalid/.test(Err) ? Bibi.ErrorMessages.DataInvalid :
-                Err);
-            });
-        };
-        
-        O.download = (Source/*, Opt = {}*/) => {
-            Source = O.src(Source);
-            if(Source.Retlieving) return Source.Retlieving;
-            if(Source.Content) return Promise.resolve(Source);
-            const IsBin = O.isBin(Source);
-            const XHR = new XMLHttpRequest(); //if(Opt.MimeType) XHR.overrideMimeType(Opt.MimeType);
-            const RemotePath = Source.URI ? Source.URI : (/^([a-z]+:\/\/|\/)/.test(Source.Path) ? '' : B.Path + '/') + Source.Path;
-            return Source.Retlieving = new Promise((resolve, reject) => {
-                XHR.open('GET', RemotePath, true);
-                XHR.responseType = IsBin ? 'blob' : 'text';
-                XHR.onloadend = () => XHR.status == 200 ? resolve() : reject();
-                XHR.onerror = () => reject();
-                XHR.send(null);
-            }).then(() => {
-                Source.DataType = IsBin ? 'Blob' : 'Text', Source.Content = XHR.response;
-                Source.Retlieved = true;
-                delete Source.Retlieving;
-                return Source;
-            }).catch(() => {
-                delete Source.Retlieving;
-                return Promise.reject(
-                    XHR.status == 404 ? Bibi.ErrorMessages.NotFound :
-                    XHR.status ==   0 ? Bibi.ErrorMessages.CORSBlocked :
-                XHR.status + ' ' + XHR.statusText);
-            });
-        };
-        
+        const contentTypeRegistry = new ContentTypeRegistry();
+        O.fileLoader = new FileLoader(B, Bibi, O, contentTypeRegistry);
+
+        // Initialize Preprocessor service
+        O.preprocessor = new Preprocessor(
+            () => O.fileLoader, // Lazy getter to avoid circular dependency
+            B,
+            O.pathResolver,
+            contentTypeRegistry,
+            sML
+        );
+
+        // Connect FileLoader and Preprocessor (circular dependency resolution)
+        O.fileLoader.setPreprocessorGetter(() => O.preprocessor);
+
+        // Expose FileLoader methods for backward compatibility
+        O.src = O.fileLoader.src;
+        O.cancelExtraction = O.fileLoader.cancelExtraction;
+        O.extract = O.fileLoader.extract;
+        O.download = O.fileLoader.download;
+        O.file = O.fileLoader.file;
+
+        // Expose Preprocessor methods for backward compatibility
+        O.preprocess = O.preprocessor.preprocess;
+        O.preprocess.getSetting = O.preprocessor.getSetting;
+        O.preprocess.Settings = O.preprocessor.settings;
+
+        // Initialize GeometryCalculator service
+        // Note: O.Body is set in bibi.heart.js before O.initialize() is called
+        O.geometryCalculator = new GeometryCalculator(R, I, S, O.Body);
+
+        // Expose GeometryCalculator methods for backward compatibility
+        O.getElementCoord = O.geometryCalculator.getElementCoord;
+        O.getViewportZooming = O.geometryCalculator.getViewportZooming;
+        O.getViewportByMetaContent = O.geometryCalculator.getViewportByMetaContent;
+        O.getViewportByViewBox = O.geometryCalculator.getViewportByViewBox;
+        O.getViewportByImage = O.geometryCalculator.getViewportByImage;
+        O.getViewportByOriginalResolution = O.geometryCalculator.getViewportByOriginalResolution;
+        O.getBibiEvent = O.geometryCalculator.getBibiEvent;
+        O.getBibiEventCoord = O.geometryCalculator.getBibiEventCoord;
+        O.getCoordInViewport = O.geometryCalculator.getCoordInViewport;
+
+        // Note: O.extract, O.download, O.file are now handled by FileLoader service
+
         O.tryRangeRequest = (Path = Bibi.Script.src, Bytes = '0-0') => new Promise((resolve, reject) => {
             const XHR = new XMLHttpRequest();
             XHR.onloadend = () => XHR.status != 206 ? reject() : resolve();
@@ -152,158 +139,9 @@ export default class Operator {
             XHR.setRequestHeader('Range', 'bytes=' + Bytes);
             XHR.send(null);
         });
-        
-        O.file = (Source, Opt = {}) => new Promise((resolve, reject) => {
-            Source = O.src(Source);
-            if(Opt.URI && Source.URI) return resolve(Source);
-            (() => {
-                if(Source.Content) return Promise.resolve(Source);
-                if(Source.URI || !B.ExtractionPolicy) return O.download(Source);
-                switch(B.ExtractionPolicy) {
-                    case 'on-the-fly': return O.extract(Source);
-                    case 'at-once':    return Promise.reject(`File Not Included: "${ Source.Path }"`);
-                }
-            })().then(Source => {
-                if(typeof Opt.initialize == 'function') Opt.initialize(Source);
-                return (Opt.Preprocess && !Source.Preprocessed) ? O.preprocess(Source) : Source;
-            }).then(Source => {
-                if(Opt.URI) {
-                    if(!Source.URI) Source.URI = O.createBlobURL(Source.DataType, Source.Content, Source['media-type']);
-                    Source.Content = '';
-                }
-                resolve(Source);
-             }).catch(reject);
-        });
-        
-        
-        O.preprocess = (Source) => {
-            Source = O.src(Source);
-            const Resources = [];
-            const Setting = O.preprocess.getSetting(Source.Path);
-            if(!Setting) {
-                return Promise.resolve(Source);
-            }
-            const Promises = [];
-            if(Setting.ReplaceRules) Source.Content = Setting.ReplaceRules.reduce((SourceContent, Rule) => SourceContent.replace(Rule[0], Rule[1]), Source.Content);
-            if(Setting.ResolveRules) { // RRR
-                const FileDir = Source.Path.replace(/\/?[^\/]+$/, '');
-                Setting.ResolveRules.forEach(ResolveRule => ResolveRule.Patterns.forEach(Pattern => {
-                    const ResRE = ResolveRule.getRE(Pattern.Attribute);
-                    const Reses = Source.Content.match(ResRE);
-                    if(!Reses) return;
-                    const ExtRE = new RegExp('\\.(' + Pattern.Extensions + ')$', 'i');
-                    Reses.forEach(Res => {
-                        const ResPathInSource = Res.replace(ResRE, ResolveRule.PathRef);
-                        const ResPaths = O.getPath(FileDir, (!/^(\.*\/+|#)/.test(ResPathInSource) ? './' : '') + ResPathInSource).split('#');
-                        if(!ExtRE.test(ResPaths[0])) return;
-                        const Resource = O.src({ Path: ResPaths[0] });
-                        Resources.push(Resource);
-                        Promises.push(O.file(Resource, { Preprocess: true, URI: true }).then(ChildSource => {
-                            ResPaths[0] = ChildSource.URI;
-                            Source.Content = Source.Content.replace(Res, Res.replace(ResPathInSource, ResPaths.join('#')));
-                        }));
-                    });
-                }));
-            }
-            return Promise.all(Promises).then(() => {
-                Source.Preprocessed = true;
-                Source.Resources = Resources;
-                return Source;
-            });
-        };
-        
-            O.preprocess.getSetting = (FilePath) => { const PpSs = O.preprocess.Settings;
-                for(const Ext in PpSs) if(new RegExp('\\.(' + Ext + ')$', 'i').test(FilePath)) return typeof PpSs[Ext].init == 'function' ? PpSs[Ext].init() : PpSs[Ext];
-                return null;
-            };
-        
-            O.preprocess.Settings = {
-                'css': {
-                    ReplaceRules: [
-                        [/\/\*[.\s\S]*?\*\/|[^\{\}]+\{\s*\}/gm, ''],
-                        [/[\r\n]+/g, '\n']
-                    ],
-                    ResolveRules: [{
-                        getRE: () => /@import\s+["'](?!(?:https?|data):)(.+?)['"]/g,
-                        PathRef: '$1',
-                        Patterns: [
-                            { Extensions: 'css' }
-                        ]
-                    }, {
-                        getRE: () => /@import\s+url\(["']?(?!(?:https?|data):)(.+?)['"]?\)/g,
-                        PathRef: '$1',
-                        Patterns: [
-                            { Extensions: 'css' }
-                        ]
-                    }, {
-                        getRE: () => /url\(["']?(?!(?:https?|data):)(.+?)['"]?\)/g,
-                        PathRef: '$1',
-                        Patterns: [
-                            { Extensions: 'gif|png|jpe?g|svg|ttf|otf|woff' }
-                        ]
-                    }],
-                    init: function() { const RRs = this.ReplaceRules;
-                        RRs.push([/(-(epub|webkit)-)?column-count\s*:\s*1\s*([;\}])/gm, 'column-count: auto$3']);
-                        RRs.push([/(-(epub|webkit)-)?text-underline-position\s*:/gm, 'text-underline-position:']);
-                        if(sML.UA.Chromium || sML.UA.WebKit) {
-                            return this;
-                        }
-                        RRs.push([/-(epub|webkit)-/gm, '']);
-                        if(sML.UA.Gecko) {
-                            RRs.push([/text-combine-horizontal\s*:\s*([^;\}]+)\s*([;\}])/gm, 'text-combine-upright: $1$2']);
-                            RRs.push([/text-combine\s*:\s*horizontal\s*([;\}])/gm, 'text-combine-upright: all$1']);
-                            return this;
-                        }
-                        if(sML.UA.EdgeHTML) {
-                            RRs.push([/text-combine-(upright|horizontal)\s*:\s*([^;\}\s]+)\s*([;\}])/gm, 'text-combine-horizontal: $2; text-combine-upright: $2$3']);
-                            RRs.push([/text-combine\s*:\s*horizontal\s*([;\}])/gm, 'text-combine-horizontal: all; text-combine-upright: all$1']);
-                        }
-                        if(sML.UA.Trident) {
-                            RRs.push([/writing-mode\s*:\s*vertical-rl\s*([;\}])/gm,   'writing-mode: tb-rl$1']);
-                            RRs.push([/writing-mode\s*:\s*vertical-lr\s*([;\}])/gm,   'writing-mode: tb-lr$1']);
-                            RRs.push([/writing-mode\s*:\s*horizontal-tb\s*([;\}])/gm, 'writing-mode: lr-tb$1']);
-                            RRs.push([/text-combine-(upright|horizontal)\s*:\s*([^;\}\s]+)\s*([;\}])/gm, '-ms-text-combine-horizontal: $2$3']);
-                            RRs.push([/text-combine\s*:\s*horizontal\s*([;\}])/gm, '-ms-text-combine-horizontal: all$1']);
-                        }
-                        if(/^(zho?|chi|kor?|ja|jpn)$/.test(B.Language)) {
-                            RRs.push([/text-align\s*:\s*justify\s*([;\}])/gm, 'text-align: justify; text-justify: inter-ideograph$1']);
-                        }
-                        //delete this.init;
-                        return this;
-                    }
-                },
-                'svg': {
-                    ReplaceRules: [
-                        [/<!--\s+[.\s\S]*?\s+-->/gm, '']
-                    ],
-                    ResolveRules: [{
-                        getRE: (Att) => new RegExp('<\\??[a-zA-Z:\\-]+[^>]*? (' + Att + ')\\s*=\\s*["\'](?!(?:https?|data):)(.+?)[\'"]', 'g'),
-                        PathRef: '$2',
-                        Patterns: [
-                            { Attribute: 'href',           Extensions: 'css' },
-                            { Attribute: 'src',            Extensions: 'svg' },
-                            { Attribute: 'src|xlink:href', Extensions: 'gif|png|jpe?g' }
-                        ]
-                    }]
-                },
-                'html?|xht(ml)?|xml': {
-                    ReplaceRules: [
-                        [/<!--\s+[.\s\S]*?\s+-->/gm, '']
-                    ],
-                    ResolveRules: [{
-                        getRE: (Att) => new RegExp('<\\??[a-zA-Z:\\-]+[^>]*? (' + Att + ')\\s*=\\s*["\'](?!(?:https?|data):)(.+?)[\'"]', 'g'),
-                        PathRef: '$2',
-                        Patterns: [
-                            { Attribute: 'href',           Extensions: 'css' },
-                            { Attribute: 'src',            Extensions: 'js|svg' },
-                            { Attribute: 'src|xlink:href', Extensions: 'gif|png|jpe?g|mp([34]|e?g)|m4[av]' },
-                            { Attribute: 'poster',         Extensions: 'gif|png|jpe?g' }
-                        ]
-                    }]
-                }
-            };
-        
-        
+
+        // Note: O.preprocess, O.preprocess.getSetting, O.preprocess.Settings are now handled by Preprocessor service
+
         O.openDocument = (Source) => O.file(Source).then(Source => (new DOMParser()).parseFromString(Source.Content, /\.(xml|opf|ncx)$/i.test(Source.Path) ? 'text/xml' : 'text/html'));
 
         // Note: O.editCSSRules and O.editCSSRulesOfStyleSheet are now handled by CSSManager service
@@ -333,65 +171,11 @@ export default class Operator {
             else if(typeof Copy.innerText   != 'undefined') InnerText = Copy.innerText;
             return InnerText.replace(/[\r\n\s\t ]/g, '');
         };
-        
-        
-        O.getElementCoord = (Ele, OPa) => {
-            const Coord = { X: Ele.offsetLeft, Y: Ele.offsetTop };
-            OPa = OPa && OPa.tagName ? OPa : null;
-            while(Ele.offsetParent != OPa) Ele = Ele.offsetParent, Coord.X += Ele.offsetLeft, Coord.Y += Ele.offsetTop;
-            return Coord;
-        };
-        
-        
-        O.getViewportZooming = () => document.body.clientWidth / window.innerWidth;
 
-        // Note: O.getPath and O.fullPath are now handled by PathResolver service
-        // (initialized in constructor and set in initialize())
-        
-        
-        O.getViewportByMetaContent = (Str) => {
-            if(typeof Str == 'string' && /width/.test(Str) && /height/.test(Str)) {
-                Str = Str.replace(/\s+/g, '');
-                const W = Str.replace( /^.*?width=(\d+).*$/, '$1') * 1;
-                const H = Str.replace(/^.*?height=(\d+).*$/, '$1') * 1;
-                if(!isNaN(W) && !isNaN(H)) return { Width: W, Height: H };
-            }
-            return null;
-        };
-        
-        O.getViewportByViewBox = (Str) => {
-            if(typeof Str == 'string') {
-                const XYWH = Str.replace(/^\s+/, '').replace(/\s+$/, '').split(/\s+/);
-                if(XYWH.length == 4) {
-                    const W = XYWH[2] * 1;// - XYWH[0] * 1;
-                    const H = XYWH[3] * 1;// - XYWH[1] * 1;
-                    if(!isNaN(W) && !isNaN(H)) return { Width: W, Height: H };
-                }
-            }
-            return null;
-        };
-        
-        O.getViewportByImage = (Img) => {
-            if(Img && /^img$/i.test(Img.tagName)) {
-                const ImageStyle = getComputedStyle(Img);
-                return { Width: parseInt(ImageStyle.width), Height: parseInt(ImageStyle.height) };
-            }
-            return null;
-        };
-        
-        O.getViewportByOriginalResolution = (Str) => {
-            if(typeof Str == 'string') {
-                const WH = Str.replace(/\s+/, '').split('x');
-                if(WH.length == 2) {
-                    const W = WH[0] * 1;
-                    const H = WH[1] * 1;
-                    if(!isNaN(W) && !isNaN(H)) return { Width: W, Height: H };
-                }
-            }
-            return null;
-        };
-        
-        
+        // Note: O.getElementCoord, O.getViewportZooming, O.getViewportBy*, O.getBibiEvent*, O.getCoordInViewport
+        // are now handled by GeometryCalculator service
+
+
         O.isPointableContent = (Ele) => {
             while(Ele) {
                 if(/^(a|audio|video)$/i.test(Ele.tagName)) return true;
@@ -402,94 +186,10 @@ export default class Operator {
         
         
         O.stopPropagation = (Eve) => { Eve.stopPropagation(); return false; };
-        
+
         O.preventDefault  = (Eve) => { Eve.preventDefault();  return false; };
-        
-        
-        O.getBibiEvent = (Eve) => {
-            if(!Eve) return {};
-            const Coord = O.getBibiEventCoord(Eve);
-            const FlipperWidth = S['flipper-width'];
-            const Ratio = {
-                X: Coord.X / window.innerWidth,
-                Y: Coord.Y / window.innerHeight
-            };
-            let BorderT, BorderR, BorderB, BorderL;
-            if(FlipperWidth < 1) { // Ratio
-                BorderL = BorderT =     FlipperWidth;
-                BorderR = BorderB = 1 - FlipperWidth;
-            } else { // Pixel to Ratio
-                BorderL = FlipperWidth / window.innerWidth;
-                BorderT = FlipperWidth / window.innerHeight;
-                BorderR = 1 - BorderL;
-                BorderB = 1 - BorderT;
-            }
-            const Division = { /* 9: 5 */ };
-                 if(Ratio.X < BorderL          ) Division.X = 'left';//,   Division[9] -= 1;
-            else if(          BorderR < Ratio.X) Division.X = 'right';//,  Division[9] += 1;
-            else                                 Division.X = 'center';
-                 if(Ratio.Y < BorderT          ) Division.Y = 'top';//,    Division[9] -= 3;
-            else if(          BorderB < Ratio.Y) Division.Y = 'bottom';//, Division[9] += 3;
-            else                                 Division.Y = 'middle';
-            return {
-                Target: Eve.target,
-                Coord: Coord,
-                Ratio: Ratio,
-                Division: Division
-            };
-        };
-        
-        O.getBibiEventCoord = (Eve) => { let Coord = { X: 0, Y: 0 };
-            if(/^touch/.test(Eve.type)) {
-                Coord.X = Eve.changedTouches[0].pageX;
-                Coord.Y = Eve.changedTouches[0].pageY;
-            } else {
-                Coord.X = Eve.pageX;
-                Coord.Y = Eve.pageY;
-            }
-            Coord = O.getCoordInViewport(Coord, Eve.target.ownerDocument);/*
-            console.log(
-                `[${ Eve.target.ownerDocument == document ? 'PARENT' : 'CHILD' }]`,
-                Coord,
-                {
-                    X: Eve.screenX - window.screenX - (window.outerWidth  - window.innerWidth),
-                    Y: Eve.screenY - window.screenY - (window.outerHeight - window.innerHeight)
-                },
-                Eve
-            );//*/
-            return Coord;
-        };
-        
-        O.getCoordInViewport = (Coord, Doc) => {
-            if(Doc == document) {
-                Coord.X -= O.Body.scrollLeft;
-                Coord.Y -= O.Body.scrollTop;
-            } else {
-                const Main = R.Main;
-                const MainTransformation = I.Loupe.CurrentTransformation || { Scale: 1, TranslateX: 0, TranslateY: 0 };
-                const MainScale = MainTransformation.Scale;
-                const MainTransformOriginX_InMain = Main.offsetWidth  / 2;
-                const MainTransformOriginY_InMain = Main.offsetHeight / 2;
-                const MainTranslationX = MainTransformation.TranslateX;
-                const MainTranslationY = MainTransformation.TranslateY;
-                const Item = Doc.documentElement.Item;
-                const ItemScale = Item.Scale;
-                const ItemCoordInMain = O.getElementCoord(Item, Main);
-                if(Item['rendition:layout'] != 'pre-paginated' && !Item.Outsourcing) ItemCoordInMain.X += S['item-padding-left'], ItemCoordInMain.Y += S['item-padding-top'];
-                Coord.X = Math.floor(Main.offsetLeft + ((MainTransformOriginX_InMain + MainTranslationX) + ((((ItemCoordInMain.X + (Coord.X * ItemScale)) - Main.scrollLeft) - MainTransformOriginX_InMain) * MainScale)));
-                Coord.Y = Math.floor(Main.offsetTop  + ((MainTransformOriginY_InMain + MainTranslationY) + ((((ItemCoordInMain.Y + (Coord.Y * ItemScale)) - Main.scrollTop ) - MainTransformOriginY_InMain) * MainScale)));
-                //                  (MainCoord       + ((MainTransformOrigin_in_Main + MainTranslation ) + ((((ItemCoord_in_Main + Coord_in_Item        ) - ScrolledLength ) - MainTransformOrigin_in_Main) * MainScale)))
-                //                  (MainCoord       + ((MainTransformOrigin_in_Main + MainTranslation ) + (((Coord_in_Main                               - ScrolledLength ) - MainTransformOrigin_in_Main) * MainScale)))
-                //                  (MainCoord       + ((MainTransformOrigin_in_Main + MainTranslation ) + ((Coord_in_Viewport_of_Main                                       - MainTransformOrigin_in_Main) * MainScale)))
-                //                  (MainCoord       + ((MainTransformOrigin_in_Main + MainTranslation ) + (Coord_from_MainTransformOrigin_in_Main                                                          * MainScale)))
-                //                  (MainCoord       + (MainTransformOrigin_in_Translated-Main           + Coord_from_TransformOrigin_in_Scaled-Main                                                                    ))
-                //                  (MainCoord       + Coord_in_Transformed-Main                                                                                                                                         )
-                //                  Coord
-            }
-            return Coord;
-        };
-        
-        
+
+
         // Old O.Cookies and O.Biscuits removed. Replaced by SessionManager.
         
         
