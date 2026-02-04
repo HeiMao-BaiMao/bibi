@@ -434,6 +434,29 @@ export default class BookLoader {
             });
             this.R.createSpine(SpreadsDocumentFragment);
             // --------------------------------------------------------------------------------
+            // Mark adjacent reflowable items to force single page display when next to standalone pre-paginated items
+            this.R.Items.forEach((Item, Index) => {
+                // Check if this is a standalone pre-paginated item (not part of a spread pair)
+                if(Item['rendition:layout'] == 'pre-paginated' && !Item.SpreadPair) {
+                    // Mark previous reflowable item if exists
+                    if(Index > 0) {
+                        const PrevItem = this.R.Items[Index - 1];
+                        if(PrevItem['rendition:layout'] == 'reflowable') {
+                            PrevItem.ForceSinglePage = true;
+                            if(this.Bibi.Dev) this.O.log(`Marked Item ${PrevItem.Index} for single page (before standalone pre-paginated Item ${Item.Index})`);
+                        }
+                    }
+                    // Mark next reflowable item if exists
+                    if(Index < this.R.Items.length - 1) {
+                        const NextItem = this.R.Items[Index + 1];
+                        if(NextItem['rendition:layout'] == 'reflowable') {
+                            NextItem.ForceSinglePage = true;
+                            if(this.Bibi.Dev) this.O.log(`Marked Item ${NextItem.Index} for single page (after standalone pre-paginated Item ${Item.Index})`);
+                        }
+                    }
+                }
+            });
+            // --------------------------------------------------------------------------------
             this.B.FileDigit = String(Spine.length).length;
             // ================================================================================
             this.B.ID        =  Metadata['unique-identifier'] || Metadata['identifier'][0] || '';

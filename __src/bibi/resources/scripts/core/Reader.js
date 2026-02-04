@@ -101,6 +101,23 @@ export default class Reader {
         if(Spread.Items.length == 1) {
             const Item = Spread.Items[0];
             Spread.Spreaded = Item.Spreaded ? true : false;
+            // Force single page display for ForceSinglePage items
+            if(Item.ForceSinglePage && this.PagesPerSpread == 2) {
+                Spread.Spreaded = false;
+                if(this.Bibi.Dev) this.O.log(`Spread ${Spread.Index}: ForceSinglePage detected, setting Spreaded=false`);
+            }
+            // Check if previous or next spread also has ForceSinglePage item
+            // If so, we need to adjust the layout to show them side by side
+            const PrevSpread = Spread.Index > 0 ? this.Spreads[Spread.Index - 1] : null;
+            const NextSpread = Spread.Index < this.Spreads.length - 1 ? this.Spreads[Spread.Index + 1] : null;
+            const HasAdjacentForceSinglePage = (
+                (PrevSpread && PrevSpread.Items.length === 1 && PrevSpread.Items[0].ForceSinglePage) ||
+                (NextSpread && NextSpread.Items.length === 1 && NextSpread.Items[0].ForceSinglePage)
+            );
+            if(Item.ForceSinglePage && HasAdjacentForceSinglePage) {
+                Spread.Box.classList.add('force-single-page-with-adjacent');
+                if(this.Bibi.Dev) this.O.log(`Spread ${Spread.Index}: Has adjacent ForceSinglePage spread`);
+            }
             SpreadSize.Width  = (Spread.Spreaded && Item['rendition:layout'] == 'pre-paginated' && Item['rendition:page-spread']) ? (this.B.ICBViewport ? Item.Box.offsetHeight * this.B.ICBViewport.Width * 2 / this.B.ICBViewport.Height : this.Stage.Width) : Item.Box.offsetWidth;
             SpreadSize.Height = Item.Box.offsetHeight;
         } else {
@@ -188,7 +205,16 @@ export default class Reader {
     renderReflowableItem = (Item) => {
         const ItemPaddingSE = this.S['item-padding-' + this.C.L_BASE_s] + this.S['item-padding-' + this.C.L_BASE_e];
         const ItemPaddingBA = this.S['item-padding-' + this.C.L_BASE_b] + this.S['item-padding-' + this.C.L_BASE_a];
-        const PageCB = this.Stage[this.C.L_SIZE_B] - ItemPaddingSE; // Page "C"ontent "B"readth
+        // Force single page width if adjacent to standalone pre-paginated item
+        // For single page display, we need to limit the LENGTH dimension (horizontal width), not breadth
+        // Force single page width if adjacent to standalone pre-paginated item
+        // For single page display, limit the BREADTH (width in horizontal, height in vertical writing)
+        let StageBreadth = this.Stage[this.C.L_SIZE_B];
+        if(Item.ForceSinglePage && this.PagesPerSpread == 2) {
+            StageBreadth = Math.floor(StageBreadth / 2);
+            if(this.Bibi.Dev) this.O.log(`Item ${Item.Index}: Reduced breadth to ${StageBreadth}px for single page display`);
+        }
+        const PageCB = StageBreadth - ItemPaddingSE; // Page "C"ontent "B"readth
         let   PageCL = this.Stage[this.C.L_SIZE_L] - ItemPaddingBA; // Page "C"ontent "L"ength
         const PageGap = ItemPaddingBA;
         ['b','a','s','e'].forEach(base => { const trbl = this.C['L_BASE_' + base]; Item.style['padding-' + trbl] = this.S['item-padding-' + trbl] + 'px'; });
@@ -215,7 +241,9 @@ export default class Reader {
         // Spread logic based on viewport orientation
         // Portrait viewport (1 page per spread): Never spread
         // Landscape viewport (2 pages per spread): Spread if conditions met
+        // Force single page if marked (adjacent to standalone pre-paginated item)
         Item.Spreaded = (
+            !Item.ForceSinglePage &&
             this.PagesPerSpread == 2 &&
             this.S.SLA == 'horizontal' && (this.S['pagination-method'] == 'x' || /-tb$/.test(Item.WritingMode))
                 &&
@@ -226,11 +254,20 @@ export default class Reader {
             if(HalfL >= Math.floor(PageCB * this.S['orientation-border-ratio'] / 2)) PageCL = HalfL;
             else Item.Spreaded = false;
         }
-        if(this.Bibi.Dev && Item.Index == 0) this.O.log(`Reflowable spread mode: ${Item.Spreaded} (PagesPerSpread: ${this.PagesPerSpread}, Orientation: ${this.Orientation})`);
+        if(this.Bibi.Dev) {
+            if(Item.ForceSinglePage) {
+                this.O.log(`Item ${Item.Index}: ForceSinglePage=true, Spreaded=${Item.Spreaded} (single page display due to adjacent standalone pre-paginated)`);
+            } else if(Item.Index == 0) {
+                this.O.log(`Reflowable spread mode: ${Item.Spreaded} (PagesPerSpread: ${this.PagesPerSpread}, Orientation: ${this.Orientation})`);
+            }
+        }
         sML.style(Item, {
             [this.C.L_SIZE_b]: PageCB + 'px',
             [this.C.L_SIZE_l]: PageCL + 'px'
         });
+        if(Item.ForceSinglePage && this.Bibi.Dev) {
+            this.O.log(`Item ${Item.Index}: Set iframe size to ${PageCB}x${PageCL}px`);
+        }
         const WordWrappingStyleSheetIndex = sML.appendCSSRule(Item.contentDocument, '*', 'word-wrap: break-word;'); ////
         sML.forEach(Item.Body.querySelectorAll('img, svg'))(Img => {
             // Fit Image Size
@@ -325,6 +362,14 @@ export default class Reader {
         if(sML.UA.Trident) Item.HTML.style[this.C.L_SIZE_l] = '100%';
         let ItemBoxB = PageCB + ItemPaddingSE;
         let ItemBoxL = ItemL  + ItemPaddingBA;// + ((this.S.RVM == 'paged' && Item.Spreaded && HowManyPages % 2) ? (PageGap + PageCL) : 0);
+        // For single page display, explicitly limit the box BREADTH (not length)
+        if(Item.ForceSinglePage && this.PagesPerSpread == 2) {
+            const MaxItemBoxB = Math.floor(this.Stage[this.C.L_SIZE_B] / 2);
+            if(ItemBoxB > MaxItemBoxB) {
+                ItemBoxB = MaxItemBoxB;
+                if(this.Bibi.Dev) this.O.log(`Item ${Item.Index}: Limited ItemBox breadth to ${ItemBoxB}px`);
+            }
+        }
         Item.Box.style[this.C.L_SIZE_b] = ItemBoxB + 'px';
         Item.Box.style[this.C.L_SIZE_l] = ItemBoxL + 'px';
         Item.Pages.forEach(Page => {
@@ -382,6 +427,12 @@ export default class Reader {
                 delete Item['rendition:page-spread'];
                 if(this.Bibi.Dev) this.O.log(`Near-square image (${Item.Viewport.Width}x${Item.Viewport.Height}, ratio=${aspectRatio.toFixed(2)}): Item ${Item.Index}`);
             }
+        }
+        
+        // Handle spread-none: force single page display
+        if(Item['rendition:spread'] == 'none') {
+            forceNonSpread = true;
+            if(this.Bibi.Dev) this.O.log(`Item ${Item.Index}: spread-none detected, forcing single page display`);
         }
         
         // Spread logic based on viewport orientation and image orientation
