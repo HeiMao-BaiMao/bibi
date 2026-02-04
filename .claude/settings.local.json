@@ -11,7 +11,10 @@
       "Bash(git checkout:*)",
       "Bash(git add:*)",
       "Bash(git commit:*)",
-      "Bash(npm run develop:*)"
+      "Bash(npm run develop:*)",
+      "mcp__serena__search_for_pattern",
+      "Bash(find:*)",
+      "Bash(git merge:*)"
     ]
   }
 }
